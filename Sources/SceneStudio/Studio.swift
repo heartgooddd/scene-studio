@@ -111,12 +111,14 @@ final class Studio {
 
         do {
             let client = try DifyClient(settings: settings)
+            update("读取 Chatflow 配置")
+            let ratioVariable = try await client.ratioVariable()
             update(original.count > 3_000_000 ? "压缩图片" : "准备图片")
             let upload = try await UploadImage.prepare(original)
             update("上传商品图片")
             let fileID = try await client.upload(upload)
             update("等待 Chatflow")
-            let urls = try await client.generate(fileID: fileID, ratio: ratio.rawValue,
+            let urls = try await client.generate(fileID: fileID, ratioVariable: ratioVariable, ratio: ratio.rawValue,
                 scene: scene.rawValue, count: count, notes: notes, progress: update)
 
             var images: [SceneImage] = []

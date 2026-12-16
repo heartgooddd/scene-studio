@@ -36,12 +36,33 @@ struct DifyClient {
         }
     }
 
-    private func post(_ path: String, contentType: String) -> URLRequest {
+    private func authorizedRequest(_ path: String) -> URLRequest {
         var request = URLRequest(url: base.appendingPathComponent(path))
-        request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func post(_ path: String, contentType: String) -> URLRequest {
+        var request = authorizedRequest(path)
+        request.httpMethod = "POST"
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         return request
+    }
+
+    // The published Chatflow currently calls this field "ration". Follow the
+    // published schema if it is renamed, without retrying a billable generation.
+    func ratioVariable() async throws -> String {
+        let request = authorizedRequest("parameters")
+        let (data, response) = try await Self.session.data(for: request, delegate: NoAPIRedirects())
+        try Self.validate(response, body: data)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? JSONObject,
+              let form = object["user_input_form"] as? [JSONObject] else {
+            throw Self.responseError(data, fallback: "无法读取 Dify 应用的输入字段。")
+        }
+        let names = form.flatMap { $0.values }.compactMap { ($0 as? JSONObject)?["variable"] as? String }
+        if names.contains("ratio") { return "ratio" }
+        if names.contains("ration") { return "ration" }
+        throw StudioError("当前应用缺少图片尺寸字段 ratio 或 ration，请检查 Chatflow 的已发布版本。")
     }
 
     func upload(_ image: UploadImage) async throws -> String {
@@ -70,10 +91,10 @@ struct DifyClient {
         return id
     }
 
-    func generate(fileID: String, ratio: String, scene: String, count: Int, notes: String,
+    func generate(fileID: String, ratioVariable: String, ratio: String, scene: String, count: Int, notes: String,
                   progress: @MainActor (String) -> Void) async throws -> [String] {
         let file = ["type": "image", "transfer_method": "local_file", "upload_file_id": fileID]
-        let inputs: JSONObject = ["product_image": file, "ratio": ratio, "scene": scene, "count": count]
+        let inputs: JSONObject = ["product_image": file, ratioVariable: ratio, "scene": scene, "count": count]
         let query = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         var request = post("chat-messages", contentType: "application/json")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
