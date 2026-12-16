@@ -20,11 +20,10 @@ struct StudioView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "square.3.layers.3d")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Color.onAction)
-                    .frame(width: 32, height: 32)
-                    .surfaceBox(fill: .action, stroke: .clear)
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable()
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
                 Text("商品场景图").font(.system(size: 18, weight: .semibold))
                 Spacer()
                 Button { showSettings = true } label: {
