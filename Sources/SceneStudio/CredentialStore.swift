@@ -7,6 +7,8 @@ struct APISettings: Codable, Equatable {
 }
 
 struct CredentialStore {
+    static let dify = CredentialStore(service: "local.scenestudio.SceneStudio.api")
+
     let service: String
 
     private var query: [String: Any] {

@@ -10,7 +10,7 @@ struct ResultPanel: View {
                 StatusBadge(phase: phase)
                 Spacer()
                 if case .complete(let batch) = phase {
-                    Text("模拟预览 · \(batch.count) 张")
+                    Text("共 \(batch.images.count) 张")
                         .font(.system(size: 13)).foregroundStyle(Color.secondaryInk)
                 }
             }
@@ -21,11 +21,27 @@ struct ResultPanel: View {
             case .waiting:
                 emptyState()
             case .failed(let error):
-                emptyState(error: error)
-            case .generating(let batch):
-                wall(batch, loading: true)
+                GeometryReader { geometry in
+                    ScrollView {
+                        emptyState(error: error)
+                            .frame(minHeight: geometry.size.height)
+                    }
+                }
+            case .generating(let ratio, let count, _):
+                wall {
+                    ForEach(0..<count, id: \.self) { _ in
+                        Color.soft.aspectRatio(ratio.value, contentMode: .fit)
+                            .overlay { Skeleton() }
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .surfaceBox(fill: .clear)
+                    }
+                }
             case .complete(let batch):
-                wall(batch, loading: false)
+                wall(errors: batch.errors) {
+                    ForEach(Array(batch.images.enumerated()), id: \.element.id) { index, item in
+                        SceneImageView(item: item, number: index + 1, ratio: batch.ratio)
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -58,34 +74,24 @@ struct ResultPanel: View {
                 .font(.system(size: 16, weight: .semibold))
             Text(error ?? "上传商品图片，点击「生成」后在这里查看结果")
                 .foregroundStyle(error == nil ? Color.secondaryInk : .danger)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
         }
         .padding(.bottom, 48)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func wall(_ batch: PreviewBatch, loading: Bool) -> some View {
+    private func wall<Content: View>(errors: [String] = [], @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2), spacing: 16) {
-                ForEach(0..<batch.count, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Color.soft.aspectRatio(batch.ratio.value, contentMode: .fit)
-                            .overlay {
-                                if loading {
-                                    Skeleton()
-                                } else {
-                                    Image(nsImage: batch.image)
-                                        .resizable().scaledToFit()
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                            .surfaceBox(fill: .clear)
-                        if !loading {
-                            Text("\(index + 1)  ·  \(batch.caption(at: index))")
-                                .font(.system(size: 13)).foregroundStyle(Color.secondaryInk)
-                        }
-                    }
-                }
+            if !errors.isEmpty {
+                Text(errors.joined(separator: "\n"))
+                    .foregroundStyle(Color.danger)
+                    .textSelection(.enabled)
+                    .padding(.bottom, 8)
             }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2),
+                      spacing: 16, content: content)
         }
     }
 }
@@ -110,7 +116,7 @@ private struct StatusBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-            Text(phase.title)
+            Text(phase.title).lineLimit(1).help(phase.title)
         }
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(tint)

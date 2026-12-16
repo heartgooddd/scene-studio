@@ -16,25 +16,22 @@ enum SceneType: String, CaseIterable {
     case both = "两种都要", product = "纯商品展示场景", interaction = "人机交互场景"
 }
 
-struct PreviewBatch {
-    let image: NSImage
+struct Results {
     let ratio: ImageRatio
-    let scene: SceneType
-    let count: Int
-
-    func caption(at index: Int) -> String {
-        let kind = scene == .both ? (index.isMultiple(of: 2) ? SceneType.product : .interaction) : scene
-        return kind.rawValue
-    }
+    let images: [SceneImage]
+    let errors: [String]
 }
 
 enum Phase {
-    case waiting, generating(PreviewBatch), complete(PreviewBatch), failed(String)
+    case waiting
+    case generating(ratio: ImageRatio, count: Int, step: String)
+    case complete(Results)
+    case failed(String)
 
     var title: String {
         switch self {
         case .waiting: "待生成"
-        case .generating: "生成中"
+        case .generating(_, _, let step): "生成中 · \(step)"
         case .complete: "完成"
         case .failed: "失败"
         }
@@ -52,6 +49,7 @@ final class Studio {
     var scene = SceneType.both
     var count = 2
     var notes = ""
+    private var original: Data?
     private(set) var image: NSImage?
     private(set) var phase = Phase.waiting
 
@@ -72,29 +70,73 @@ final class Studio {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 2048
         ]
-        guard url.isFileURL, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard url.isFileURL, let bytes = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else {
+            original = nil
+            image = nil
             phase = .failed("无法读取这张图片，请重新选择。")
             return
         }
+        original = bytes
         image = NSImage(cgImage: preview, size: .zero)
         phase = .waiting
     }
 
     func generate() async {
         guard !phase.isBusy else { return }
-        guard let image else {
+        guard let original else {
             phase = .failed("请先上传商品图片。")
             return
         }
-        let batch = PreviewBatch(image: image, ratio: ratio, scene: scene, count: count)
-        phase = .generating(batch)
+        let settings: APISettings
         do {
-            try await Task.sleep(for: .seconds(2))
-            phase = .complete(batch)
+            settings = try CredentialStore.dify.load()
         } catch {
-            phase = .waiting
+            phase = .failed("无法读取钥匙串，请检查访问权限后重新打开设置。")
+            return
+        }
+
+        let ratio = self.ratio
+        let count = self.count
+        func update(_ step: String) {
+            phase = .generating(ratio: ratio, count: count, step: step)
+        }
+        func safeMessage(_ error: Error) -> String {
+            let key = settings.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            return key.isEmpty ? error.localizedDescription :
+                error.localizedDescription.replacingOccurrences(of: key, with: "••••")
+        }
+
+        do {
+            let client = try DifyClient(settings: settings)
+            update(original.count > 3_000_000 ? "压缩图片" : "准备图片")
+            let upload = try await UploadImage.prepare(original)
+            update("上传商品图片")
+            let fileID = try await client.upload(upload)
+            update("等待 Chatflow")
+            let urls = try await client.generate(fileID: fileID, ratio: ratio.rawValue,
+                scene: scene.rawValue, count: count, notes: notes, progress: update)
+
+            var images: [SceneImage] = []
+            var errors: [String] = []
+            for (index, url) in urls.enumerated() {
+                update("读取结果 \(index + 1)/\(urls.count)")
+                do {
+                    let data = try await client.download(url)
+                    images.append(try SceneImage(data: data))
+                } catch {
+                    errors.append("第 \(index + 1) 张：\(safeMessage(error))")
+                }
+            }
+            if images.isEmpty {
+                phase = .failed(errors.joined(separator: "\n"))
+            } else {
+                phase = .complete(Results(ratio: ratio, images: images, errors: errors))
+            }
+        } catch {
+            phase = .failed(safeMessage(error))
         }
     }
 }

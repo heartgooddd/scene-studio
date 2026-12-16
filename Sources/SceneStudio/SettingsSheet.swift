@@ -7,7 +7,7 @@ struct SettingsSheet: View {
     @State private var loaded = false
     @FocusState private var focus: Field?
     private enum Field { case address, key }
-    private let store = CredentialStore(service: "local.scenestudio.SceneStudio.api")
+    private let store = CredentialStore.dify
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -21,7 +21,7 @@ struct SettingsSheet: View {
                         .surfaceBox(stroke: focus == .address ? .secondaryInk : .outline)
                 }
                 FieldGroup(title: "API 密钥") {
-                    SecureField("请输入 API 密钥", text: $settings.key)
+                    SecureField("粘贴 Chatflow 应用的 API 密钥", text: $settings.key)
                         .focused($focus, equals: .key)
                         .padding(.horizontal, 12)
                         .frame(height: 36)
@@ -65,9 +65,11 @@ struct SettingsSheet: View {
 
     private func save() {
         settings.address = settings.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.key = settings.key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: settings.address),
               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              let host = url.host, !host.isEmpty else {
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else {
             errorMessage = "请输入有效的 API 地址。"
             focus = .address
             return
